@@ -1,0 +1,23 @@
+{
+  "name": "Collar Shift (demo)",
+  "short_name": "Collar Shift",
+  "description": "Interview-ready evidence, not just résumés. Demo with fictional data.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#050E1B",
+  "theme_color": "#0A1526",
+  "lang": "en-IN",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Jobs", "url": "./jobs/" },
+    { "name": "Guided tour", "url": "./tour/" },
+    { "name": "Verify a badge", "url": "./verify/" }
+  ]
+}
