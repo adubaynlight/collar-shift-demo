@@ -1,0 +1,1 @@
+self.__SSG_MANIFEST=new Set(["\u002Fapp\u002Fjobs\u002F[id]","\u002Fapp\u002Flearn\u002F[task]","\u002Femployer\u002Fcandidates\u002F[code]","\u002Femployer\u002Fjobs\u002F[id]","\u002Fjobs\u002F[id]","\u002Ftrainer\u002Freviews\u002F[id]","\u002Fverify\u002F[code]"]);self.__SSG_MANIFEST_CB&&self.__SSG_MANIFEST_CB()
