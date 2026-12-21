@@ -102,9 +102,10 @@ export function extractSkills(text = '', title = '') {
 }
 
 export function employmentType(raw = '', title = '') {
-  const t = `${raw} ${title}`.toLowerCase();
-  if (/intern/.test(t)) return 'Internship';
-  if (/contract|temporary|fixed[- ]term|consult/.test(t)) return 'Contract';
+  const r = raw.toLowerCase(), t = `${r} ${title.toLowerCase()}`;
+  // Word boundaries: "Internal Audit Manager" is not an internship, and a "Consultant" title is not a contract.
+  if (/\bintern(ship)?s?\b/.test(t)) return 'Internship';
+  if (/contract|temporary|fixed[- ]term|consult/.test(r) || /\b(contract|contractual|temporary|fixed[- ]term)\b/.test(t)) return 'Contract';
   if (/part[- ]time/.test(t)) return 'Part-time';
   return 'Full-time';
 }
