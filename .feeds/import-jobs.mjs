@@ -279,6 +279,15 @@ export function dedupe(jobs) {
   return jobs.filter((j) => { if (/^test (employee|job|posting|requisition)\b|do not apply/i.test(j.title)) return false; const k = `${j.company}|${j.title}|${j.location}`.toLowerCase().replace(/\s+/g, ' '); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
+// Inboxes that belong to a team. Short words must stand alone ("hr@", "ta-ops@"), so "chris" is not read as "hr".
+const TEAM_INBOX = /career|recruit|talent|hiring|accommodat|accessib|helpdesk|support|resume|job|complian|privacy|benefits|team|(^|[._-])(hr|ta|cv|info|help|hello|contact|legal|people)([._-]|$)/i;
+/** Hides a named person's email, and any Indian mobile number, in ad text. Unknown inboxes are hidden: the company's own page has them. */
+export function hidePeople(text = '') {
+  return text
+    .replace(/[\w.+'-]+@[\w-]+(?:\.[\w-]+)+/g, (a) => (TEAM_INBOX.test(a.split('@')[0]) ? a : '[email on the company’s site]'))
+    .replace(/(?<![\w-])(?:\+91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?![\w-])/g, '[phone on the company’s site]');
+}
+
 /** Bumped when parsing rules change, so ads saved under older rules are read again. */
 const RULES = 3;
 const KEEP_DAYS = 3; // how long to keep a board's last good jobs while it does not answer
@@ -317,7 +326,7 @@ export function writeSnapshot(jobs, outDir, meta) {
   mkdirSync(join(outDir, 'd'), { recursive: true });
   const shards = Array.from({ length: SHARDS }, () => ({}));
   // Written in id order, so an unchanged ad stays in the same place and each refresh adds little to the site's history.
-  for (const j of [...jobs].sort((a, b) => (a.id < b.id ? -1 : 1))) shards[shard(j.id)][j.id] = j.desc;
+  for (const j of [...jobs].sort((a, b) => (a.id < b.id ? -1 : 1))) shards[shard(j.id)][j.id] = hidePeople(j.desc);
   writeFileSync(join(outDir, 'index.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), rules: RULES, ...meta, count: jobs.length, shards: SHARDS, jobs: jobs.map(slim) }));
   shards.forEach((s, n) => writeFileSync(join(outDir, 'd', `${n}.json`), JSON.stringify(s)));
 }
