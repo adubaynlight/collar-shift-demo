@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const SHARDS = 32;
+export const SHARDS = 96; // small description files, so a job page loads quickly on a phone
 const UA = 'CollarShiftJobImport/1.0 (+https://adubaynlight.github.io/collar-shift-demo/)';
 const MAX_DESC = 9000;
 
@@ -104,7 +104,9 @@ export function extractSkills(text = '', title = '') {
 export function employmentType(raw = '', title = '') {
   const r = raw.toLowerCase(), t = `${r} ${title.toLowerCase()}`;
   // Word boundaries: "Internal Audit Manager" is not an internship, and a "Consultant" title is not a contract.
-  if (/\bintern(ship)?s?\b/.test(t)) return 'Internship';
+  // Some boards tag senior roles as internships by mistake; the title wins.
+  const senior = /\b(senior|sr|lead|principal|staff|manager|head|director|architect)\b/i.test(title) && !/\bintern(ship)?s?\b/i.test(title);
+  if (!senior && /\bintern(ship)?s?\b/.test(t)) return 'Internship';
   if (/contract|temporary|fixed[- ]term|consult/.test(r) || /\b(contract|contractual|temporary|fixed[- ]term)\b/.test(t)) return 'Contract';
   if (/part[- ]time/.test(t)) return 'Part-time';
   return 'Full-time';
@@ -212,27 +214,36 @@ async function mapLimit(items, n, fn) {
   return out;
 }
 
-async function readBoard({ ats, board, company }) {
+/** Raised when a board did not answer, so its last good jobs are kept instead of looking closed. */
+class BoardDown extends Error {}
+const must = (d, board) => { if (!d) throw new BoardDown(board); return d; };
+
+async function readBoard({ ats, board, company }, prev = new Map()) {
   if (ats === 'greenhouse') {
     const d = await getJson(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`);
-    return (d?.jobs ?? []).map((j) => fromGreenhouse(j, company, board));
+    return (must(d, board).jobs ?? []).map((j) => fromGreenhouse(j, company, board));
   }
   if (ats === 'lever') {
     const d = await getJson(`https://api.lever.co/v0/postings/${board}?mode=json`);
-    return (Array.isArray(d) ? d : []).map((j) => fromLever(j, company, board));
+    return (Array.isArray(must(d, board)) ? d : []).map((j) => fromLever(j, company, board));
   }
   if (ats === 'ashby') {
     const d = await getJson(`https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true`);
-    return (d?.jobs ?? []).map((j) => fromAshby(j, company, board));
+    return (must(d, board).jobs ?? []).map((j) => fromAshby(j, company, board));
   }
   if (ats === 'smartrecruiters') {
     const list = [];
     for (let offset = 0; offset < 2000; offset += 100) {
       const d = await getJson(`https://api.smartrecruiters.com/v1/companies/${board}/postings?country=in&limit=100&offset=${offset}`);
-      list.push(...(d?.content ?? []));
-      if (!d || list.length >= (d.totalFound ?? 0)) break;
+      list.push(...(must(d, board).content ?? []));
+      if (list.length >= (d.totalFound ?? 0)) break;
     }
-    return mapLimit(list, 8, async (p) => fromSmartRecruiters(p, await getJson(`https://api.smartrecruiters.com/v1/companies/${board}/postings/${p.id}`), company, board));
+    // An ad already read with the same title and date is reused, so a refresh asks only for new ads.
+    return mapLimit(list, 8, async (p) => {
+      const old = prev.get(`sr-${board}-${p.id}`);
+      if (old?.desc && old.posted === (p.releasedDate ?? '').slice(0, 10) && old.title === cleanTitle(p.name)) return old;
+      return fromSmartRecruiters(p, await getJson(`https://api.smartrecruiters.com/v1/companies/${board}/postings/${p.id}`), company, board);
+    });
   }
   console.warn(`Unknown job board type: ${ats}`);
   return [];
@@ -265,32 +276,82 @@ async function readJooble() {
 /** Drops repeats of the same role at the same company and place (aggregators often list one job twice). */
 export function dedupe(jobs) {
   const seen = new Set();
-  return jobs.filter((j) => { const k = `${j.company}|${j.title}|${j.location}`.toLowerCase().replace(/\s+/g, ' '); if (seen.has(k)) return false; seen.add(k); return true; });
+  return jobs.filter((j) => { if (/^test (employee|job|posting|requisition)\b|do not apply/i.test(j.title)) return false; const k = `${j.company}|${j.title}|${j.location}`.toLowerCase().replace(/\s+/g, ' '); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+/** Bumped when parsing rules change, so ads saved under older rules are read again. */
+const RULES = 3;
+const KEEP_DAYS = 3; // how long to keep a board's last good jobs while it does not answer
+
+export const VIA = { greenhouse: 'Company careers page (Greenhouse)', lever: 'Company careers page (Lever)', ashby: 'Company careers page (Ashby)', smartrecruiters: 'Company careers page (SmartRecruiters)', adzuna: 'Jobs by Adzuna' };
+
+/** Leaves out what the site can work out itself (see hydrateJob in src/domain/openjobs.ts), to keep the list light on phones. */
+export function slim({ desc, ...j }) {
+  if (!j.remote) delete j.remote;
+  if (j.type === 'Full-time') delete j.type;
+  if (j.via === VIA[j.src]) delete j.via;
+  if (j.url === j.applyUrl) delete j.url;
+  else if (j.applyUrl === `${j.url}/apply`) delete j.applyUrl;
+  if (!j.skills?.length) delete j.skills;
+  return j;
+}
+/** The reverse of slim. */
+export function unslim(j) {
+  const url = j.url ?? j.applyUrl;
+  return { ...j, remote: !!j.remote, type: j.type ?? 'Full-time', via: j.via ?? VIA[j.src], url, applyUrl: j.applyUrl ?? (j.src === 'lever' ? `${url}/apply` : url), skills: j.skills ?? [] };
+}
+
+/** The last snapshot, for reusing unchanged ads and for boards that do not answer. */
+export function readSnapshot(outDir) {
+  const jobs = new Map();
+  try {
+    const x = JSON.parse(readFileSync(join(outDir, 'index.json'), 'utf8'));
+    const d = Array.from({ length: x.shards }, (_, n) => JSON.parse(readFileSync(join(outDir, 'd', `${n}.json`), 'utf8')));
+    for (const j of x.jobs) jobs.set(j.id, { ...unslim(j), desc: d[shard(j.id)][j.id] ?? '' });
+    return { jobs, sources: x.sources ?? [], rules: x.rules, fetchedAt: x.fetchedAt };
+  } catch { return { jobs: new Map(), sources: [], rules: undefined, fetchedAt: undefined }; }
 }
 
 export function writeSnapshot(jobs, outDir, meta) {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(join(outDir, 'd'), { recursive: true });
   const shards = Array.from({ length: SHARDS }, () => ({}));
-  const index = jobs.map(({ desc, ...rest }) => { shards[shard(rest.id)][rest.id] = desc; return rest; });
-  writeFileSync(join(outDir, 'index.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), ...meta, count: index.length, shards: SHARDS, jobs: index }));
+  // Written in id order, so an unchanged ad stays in the same place and each refresh adds little to the site's history.
+  for (const j of [...jobs].sort((a, b) => (a.id < b.id ? -1 : 1))) shards[shard(j.id)][j.id] = j.desc;
+  writeFileSync(join(outDir, 'index.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), rules: RULES, ...meta, count: jobs.length, shards: SHARDS, jobs: jobs.map(slim) }));
   shards.forEach((s, n) => writeFileSync(join(outDir, 'd', `${n}.json`), JSON.stringify(s)));
+}
+
+/** Previous jobs of a board that did not answer, while its last good read is recent enough. */
+export function keptJobs(prev, b, now) {
+  const src = prev.sources.find((s) => s.kind === b.ats && s.board === b.board) ?? prev.sources.find((s) => !s.board && s.kind === b.ats && s.name === b.company);
+  const okAt = src?.okAt ?? prev.fetchedAt;
+  if (!okAt || now - Date.parse(okAt) > KEEP_DAYS * 86_400_000) return { okAt, rows: [] };
+  const prefix = `${{ greenhouse: 'gh', lever: 'lv', ashby: 'ab', smartrecruiters: 'sr' }[b.ats]}-${b.board}-`;
+  return { okAt, rows: [...prev.jobs.values()].filter((j) => j.id.startsWith(prefix)) };
 }
 
 async function main() {
   const here = dirname(fileURLToPath(import.meta.url));
   const outDir = process.argv[2] ?? 'public/open-jobs';
   const cfg = JSON.parse(readFileSync(process.argv[3] ?? join(here, 'sources.json'), 'utf8'));
-  const sources = [];
-  const perBoard = await mapLimit(cfg.boards, 6, async (b) => {
-    const rows = (await readBoard(b)).filter(Boolean);
-    sources.push({ name: b.company, kind: b.ats, jobs: rows.length });
+  const prev = readSnapshot(outDir), reuse = prev.rules === RULES ? prev.jobs : new Map();
+  const sources = [], now = new Date();
+  const perBoard = await mapLimit(cfg.boards, 8, async (b) => {
+    let rows, okAt = now.toISOString();
+    try { rows = (await readBoard(b, reuse)).filter(Boolean); }
+    catch (e) {
+      if (!(e instanceof BoardDown)) throw e;
+      ({ rows, okAt } = keptJobs(prev, b, now.getTime()));
+      console.warn(`${b.company} (${b.ats}) did not answer; kept ${rows.length} jobs from ${okAt ?? 'no earlier read'}.`);
+    }
+    sources.push({ name: b.company, kind: b.ats, board: b.board, jobs: rows.length, okAt });
     return rows;
   });
   const [adzuna, jooble] = await Promise.all([readAdzuna(), readJooble()]);
   if (adzuna.length) sources.push({ name: 'Adzuna', kind: 'adzuna', jobs: adzuna.length });
   if (jooble.length) sources.push({ name: 'Jooble', kind: 'jooble', jobs: jooble.length });
-  const all = dedupe([...perBoard.flat(), ...adzuna, ...jooble]).sort((a, b) => (b.posted ?? '').localeCompare(a.posted ?? ''));
+  const all = dedupe([...perBoard.flat(), ...adzuna, ...jooble]).sort((a, b) => (b.posted ?? '').localeCompare(a.posted ?? '') || (a.id < b.id ? -1 : 1));
   if (all.length === 0) { console.error('No jobs collected; keeping the previous snapshot.'); process.exit(1); }
   sources.sort((a, b) => b.jobs - a.jobs);
   writeSnapshot(all, outDir, { sources });

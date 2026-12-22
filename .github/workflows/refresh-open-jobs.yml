@@ -1,4 +1,5 @@
-# Refreshes the open-jobs snapshot on the public demo site every 6 hours.
+# Refreshes the open-jobs snapshot on the public demo site. Asked to run every 6 hours; GitHub starts free
+# scheduled runs late and skips some, so expect two or three refreshes a day.
 # Copied to .github/workflows/ in the site repo by scripts/publish-pages.ps1. No keys are needed for the
 # company career-page boards; Adzuna and Jooble run only if their keys are added as repository secrets.
 name: Refresh open jobs
