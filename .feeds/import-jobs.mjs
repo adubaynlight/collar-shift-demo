@@ -333,7 +333,8 @@ export function summaryOf(jobs, now = Date.now()) {
 }
 
 export function writeSnapshot(jobs, outDir, meta) {
-  rmSync(outDir, { recursive: true, force: true });
+  // Only the ad texts are cleared: on the published site this folder also holds the Open jobs pages themselves.
+  rmSync(join(outDir, 'd'), { recursive: true, force: true });
   mkdirSync(join(outDir, 'd'), { recursive: true });
   const shards = Array.from({ length: SHARDS }, () => ({}));
   // Written in id order, so an unchanged ad stays in the same place and each refresh adds little to the site's history.
