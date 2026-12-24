@@ -321,6 +321,17 @@ export function readSnapshot(outDir) {
   } catch { return { jobs: new Map(), sources: [], rules: undefined, fetchedAt: undefined }; }
 }
 
+/** Counts and the six newest jobs, so the home page does not load the whole list. Ads over six months old are left out,
+ *  as in the list (OLD_DAYS in src/domain/openjobs.ts). Places are the raw location lines; the site maps them to cities. */
+export const SUMMARY_OLD_DAYS = 180;
+export function summaryOf(jobs, now = Date.now()) {
+  const day = Date.parse(new Date(now).toISOString().slice(0, 10)), live = jobs.filter((j) => !j.posted || day - Date.parse(j.posted) <= SUMMARY_OLD_DAYS * 86_400_000);
+  const places = new Map(), newest = [], used = new Set();
+  for (const j of live) places.set(j.location, (places.get(j.location) ?? 0) + 1);
+  for (const j of [...live].sort((a, b) => (b.posted ?? '').localeCompare(a.posted ?? ''))) { if (newest.length === 6) break; if (!used.has(j.company)) { used.add(j.company); newest.push(slim({ ...j })); } }
+  return { total: live.length, companies: new Set(live.map((j) => j.company)).size, remote: live.filter((j) => j.remote).length, places: [...places], newest };
+}
+
 export function writeSnapshot(jobs, outDir, meta) {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(join(outDir, 'd'), { recursive: true });
@@ -328,6 +339,7 @@ export function writeSnapshot(jobs, outDir, meta) {
   // Written in id order, so an unchanged ad stays in the same place and each refresh adds little to the site's history.
   for (const j of [...jobs].sort((a, b) => (a.id < b.id ? -1 : 1))) shards[shard(j.id)][j.id] = hidePeople(j.desc);
   writeFileSync(join(outDir, 'index.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), rules: RULES, ...meta, count: jobs.length, shards: SHARDS, jobs: jobs.map(slim) }));
+  writeFileSync(join(outDir, 'summary.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), ...summaryOf(jobs) }));
   shards.forEach((s, n) => writeFileSync(join(outDir, 'd', `${n}.json`), JSON.stringify(s)));
 }
 
