@@ -91,6 +91,7 @@
     { "ats": "ashby", "board": "airwallex", "company": "Airwallex" },
     { "ats": "ashby", "board": "harvey", "company": "Harvey" },
     { "ats": "ashby", "board": "smallest", "company": "Smallest AI" },
-    { "ats": "ashby", "board": "elevenlabs", "company": "ElevenLabs" }
+    { "ats": "ashby", "board": "elevenlabs", "company": "ElevenLabs" },
+    { "ats": "smartrecruiters", "board": "NarayanaHealth", "company": "Narayana Health" }
   ]
 }

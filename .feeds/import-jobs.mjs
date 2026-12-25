@@ -249,13 +249,18 @@ async function readBoard({ ats, board, company }, prev = new Map()) {
   return [];
 }
 
+/** Work that company career pages rarely list. Each feed is asked for these by name, after its newest jobs. */
+export const ASK_FOR = ['nurse', 'doctor', 'teacher', 'driver', 'delivery', 'warehouse', 'electrician', 'technician', 'accountant', 'lab technician'];
+
 async function readAdzuna() {
   const id = process.env.ADZUNA_APP_ID, key = process.env.ADZUNA_APP_KEY;
   if (!id || !key) return [];
-  const pages = Number(process.env.ADZUNA_PAGES ?? 20), out = [];
-  for (let p = 1; p <= pages; p++) {
-    const d = await getJson(`https://api.adzuna.com/v1/api/jobs/in/search/${p}?app_id=${encodeURIComponent(id)}&app_key=${encodeURIComponent(key)}&results_per_page=50&max_days_old=30&sort_by=date`);
-    if (!d?.results?.length) break;
+  // Fewer than 20 calls a refresh, to stay inside a free key's limits.
+  const pages = Number(process.env.ADZUNA_PAGES ?? 9), out = [];
+  const asks = [...Array.from({ length: pages }, (_, n) => [n + 1, '']), ...ASK_FOR.map((w) => [1, `&title_only=${encodeURIComponent(w)}`])];
+  for (const [p, extra] of asks) {
+    const d = await getJson(`https://api.adzuna.com/v1/api/jobs/in/search/${p}?app_id=${encodeURIComponent(id)}&app_key=${encodeURIComponent(key)}&results_per_page=50&max_days_old=30&sort_by=date${extra}`);
+    if (!d?.results?.length) continue;
     out.push(...d.results.map(fromAdzuna));
   }
   return out;
@@ -264,10 +269,10 @@ async function readAdzuna() {
 async function readJooble() {
   const key = process.env.JOOBLE_KEY;
   if (!key) return [];
-  const pages = Number(process.env.JOOBLE_PAGES ?? 10), out = [];
-  for (let p = 1; p <= pages; p++) {
-    const d = await getJson(`https://jooble.org/api/${encodeURIComponent(key)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keywords: '', location: 'India', page: String(p) }) });
-    if (!d?.jobs?.length) break;
+  const pages = Number(process.env.JOOBLE_PAGES ?? 4), out = [];
+  for (const [p, keywords] of [...Array.from({ length: pages }, (_, n) => [n + 1, '']), ...ASK_FOR.map((w) => [1, w])]) {
+    const d = await getJson(`https://jooble.org/api/${encodeURIComponent(key)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keywords, location: 'India', page: String(p) }) });
+    if (!d?.jobs?.length) continue;
     out.push(...d.jobs.map(fromJooble));
   }
   return out;
